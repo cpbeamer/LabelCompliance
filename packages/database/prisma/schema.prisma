@@ -1,0 +1,243 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  PRODUCER
+  QA_CONSULTANT
+  AUDITOR
+  ADMIN
+}
+
+enum RecipeStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  ARCHIVED
+}
+
+enum FilingStatus {
+  PENDING
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+enum ComplianceStatus {
+  PASSED
+  FAILED
+  PENDING
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  address   String
+  phone     String
+  email     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users         User[]
+  recipes       Recipe[]
+  labels        Label[]
+  registrations Registration[]
+  auditLogs     AuditLog[]
+}
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  passwordHash   String
+  firstName      String
+  lastName       String
+  role           UserRole
+  organizationId String
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  recipes      Recipe[]
+  labels       Label[]
+  auditLogs    AuditLog[]
+}
+
+model Recipe {
+  id             String       @id @default(cuid())
+  name           String
+  description    String?
+  organizationId String
+  createdById    String
+  status         RecipeStatus @default(DRAFT)
+  rawRecipe      String       @db.Text // Original recipe text
+  servingSize    Float
+  servingUnit    String
+  servingsPerBatch Int
+  yieldAmount    Float
+  yieldUnit      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization     Organization      @relation(fields: [organizationId], references: [id])
+  createdBy        User              @relation(fields: [createdById], references: [id])
+  ingredients      RecipeIngredient[]
+  nutritionPanels  NutritionPanel[]
+  labels           Label[]
+  complianceChecks ComplianceCheck[]
+  auditLogs        AuditLog[]
+}
+
+model Ingredient {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  alternateNames   String[] // Array of alternate names
+  category         String?
+  isAllergen       Boolean  @default(false)
+  allergenType     String?  // milk, eggs, fish, shellfish, tree_nuts, peanuts, wheat, soybeans, sesame
+  containsGluten   Boolean  @default(false)
+  nutritionDataId  String?  // USDA FoodData Central ID
+  nutritionData    Json?    // Cached nutrition data per 100g
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  recipeIngredients RecipeIngredient[]
+}
+
+model RecipeIngredient {
+  id           String  @id @default(cuid())
+  recipeId     String
+  ingredientId String
+  amount       Float
+  unit         String
+  percentage   Float   // Percentage of total batch weight
+  orderIndex   Int     // Display order in ingredient list
+  isOptional   Boolean @default(false)
+  
+  recipe     Recipe     @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+
+  @@unique([recipeId, ingredientId])
+}
+
+model NutritionPanel {
+  id               String   @id @default(cuid())
+  recipeId         String
+  servingSize      Float
+  servingUnit      String
+  servingsPerContainer Int
+  calories         Float
+  totalFat         Float
+  saturatedFat     Float
+  transFat         Float
+  cholesterol      Float
+  sodium           Float
+  totalCarbs       Float
+  dietaryFiber     Float
+  totalSugars      Float
+  addedSugars      Float
+  protein          Float
+  vitaminD         Float?
+  calcium          Float?
+  iron             Float?
+  potassium        Float?
+  calculatedAt     DateTime @default(now())
+  calculationData  Json     // Store calculation details
+
+  recipe Recipe  @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  labels Label[]
+}
+
+model Label {
+  id                 String   @id @default(cuid())
+  recipeId           String
+  nutritionPanelId   String
+  organizationId     String
+  createdById        String
+  name               String
+  productName        String
+  brandName          String
+  netQuantity        String   // e.g., "12 oz (340g)"
+  ingredientList     String   @db.Text
+  allergenStatement  String?
+  nutritionFactsUrl  String?  // URL to generated nutrition facts image
+  labelPdfUrl        String?  // URL to complete label PDF
+  labelSvgUrl        String?  // URL to label SVG
+  frontPanelUrl      String?  // URL to front panel design
+  backPanelUrl       String?  // URL to back panel design
+  isApproved         Boolean  @default(false)
+  approvedAt         DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  recipe           Recipe            @relation(fields: [recipeId], references: [id])
+  nutritionPanel   NutritionPanel    @relation(fields: [nutritionPanelId], references: [id])
+  organization     Organization      @relation(fields: [organizationId], references: [id])
+  createdBy        User              @relation(fields: [createdById], references: [id])
+  registrations    Registration[]
+  complianceChecks ComplianceCheck[]
+  auditLogs        AuditLog[]
+}
+
+model ComplianceCheck {
+  id          String           @id @default(cuid())
+  recipeId    String?
+  labelId     String?
+  checkType   String           // CFR21, USDA_FSIS, etc.
+  status      ComplianceStatus
+  rulesChecked Json            // Array of rules checked
+  violations  Json[]           // Array of violations found
+  warnings    Json[]           // Array of warnings
+  reportUrl   String?          // URL to detailed report
+  checkedAt   DateTime         @default(now())
+
+  recipe Recipe? @relation(fields: [recipeId], references: [id])
+  label  Label?  @relation(fields: [labelId], references: [id])
+}
+
+model Registration {
+  id             String       @id @default(cuid())
+  labelId        String
+  organizationId String
+  registrationType String     // FDA_FURLS, USDA_FSIS, STATE
+  status         FilingStatus @default(PENDING)
+  submittedAt    DateTime?
+  confirmationNumber String?
+  responseData   Json?        // Store API response
+  documentUrl    String?      // URL to filed document
+  expiresAt      DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  label        Label        @relation(fields: [labelId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+  auditLogs    AuditLog[]
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  entityType     String   // Recipe, Label, Registration, etc.
+  entityId       String
+  action         String   // CREATE, UPDATE, DELETE, APPROVE, etc.
+  changes        Json?    // Store what changed
+  metadata       Json?    // Additional context
+  ipAddress      String?
+  userAgent      String?
+  timestamp      DateTime @default(now())
+
+  organization  Organization  @relation(fields: [organizationId], references: [id])
+  user          User          @relation(fields: [userId], references: [id])
+  recipe        Recipe?       @relation(fields: [entityId], references: [id])
+  label         Label?        @relation(fields: [entityId], references: [id])
+  registration  Registration? @relation(fields: [entityId], references: [id])
+
+  @@index([organizationId, entityType, entityId])
+  @@index([timestamp])
+}
